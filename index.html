@@ -16,35 +16,55 @@ let searchIndex=Object.values(T).map(t=>({k:t.key,title:t.title,hay:(t.title+' '
 <!-- Optional temporary annotation layer; original library untouched. -->
 <style>
 #roseLaserCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:10000;pointer-events:none;touch-action:none;display:block}
-#roseLaserCanvas.laser-active{pointer-events:auto;cursor:crosshair}
+#roseLaserCanvas.laser-active{pointer-events:auto;cursor:crosshair;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html.rose-laser-on,html.rose-laser-on body,html.rose-laser-on body *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}
+html.rose-laser-on{scroll-behavior:auto!important}
 #roseLaserToggle{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:10001;display:flex;align-items:center;gap:8px;background:#fff;color:#824d6b;border:1px solid #e3c9d8;border-radius:999px;padding:10px 15px;box-shadow:0 4px 18px #643c5426;font:600 13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;touch-action:manipulation}
 #roseLaserToggle[aria-pressed=true]{background:#fff0f3;color:#b91c3c;border-color:#e99bad}
 #roseLaserToggle svg{width:18px;height:18px;flex-shrink:0}
 #roseLaserTip{position:fixed;right:18px;bottom:72px;max-width:calc(100vw - 36px);z-index:10001;pointer-events:none;background:#fff;color:#794b65;border:1px solid #e3c9d8;border-radius:9px;padding:9px 13px;font-size:12px;box-shadow:0 4px 14px #643c5415}
 </style>
 <canvas id="roseLaserCanvas" aria-hidden="true"></canvas>
-<div id="roseLaserTip" role="status" hidden>Draw anywhere · Ink fades automatically · Turn off to interact or scroll on touchscreens</div>
+<div id="roseLaserTip" role="status" hidden>Draw with one finger or Pencil · Scroll with two fingers · Ink fades automatically</div>
 <button type="button" id="roseLaserToggle" aria-pressed="false" title="Temporary laser pen (Esc to turn off)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 20 4-1 12-12-3-3L5 16l-1 4Z"/><path d="m14 7 3 3"/><path d="M4 5h4M6 3v4M17 18h4m-2-2v4"/></svg><span>Laser pen</span></button>
 <script>
 (()=>{
   const canvas=document.getElementById('roseLaserCanvas'),button=document.getElementById('roseLaserToggle'),tip=document.getElementById('roseLaserTip'),ctx=canvas.getContext('2d');
   if(!ctx){button.hidden=true;return;}
   let enabled=false,strokes=[],current=null,pointer=null,frame=0,dpr=1,tipTimer;
+  const touches=new Map();let scrolling=false,scrollCenter=null,scrollTarget=null;
   const HOLD=1500,FADE=1000;
   function clear(){strokes=[];current=null;pointer=null;ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);if(frame)cancelAnimationFrame(frame);frame=0;}
+  function resetGesture(){for(const id of touches.keys()){try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id)}catch(e){}}touches.clear();scrolling=false;scrollCenter=null;scrollTarget=null;}
+  function deselect(){const selection=window.getSelection();if(selection&&!selection.isCollapsed)selection.removeAllRanges();}
   function resize(){dpr=Math.max(1,window.devicePixelRatio||1);canvas.width=Math.round(window.innerWidth*dpr);canvas.height=Math.round(window.innerHeight*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);clear();}
-  function setEnabled(on){enabled=on;button.setAttribute('aria-pressed',String(on));button.querySelector('span').textContent=on?'Laser pen on':'Laser pen';canvas.classList.toggle('laser-active',on);clearTimeout(tipTimer);tip.hidden=!on;if(on)tipTimer=setTimeout(()=>{tip.hidden=true},4000);else clear();}
+  function setEnabled(on){enabled=on;button.setAttribute('aria-pressed',String(on));button.querySelector('span').textContent=on?'Laser pen on':'Laser pen';canvas.classList.toggle('laser-active',on);document.documentElement.classList.toggle('rose-laser-on',on);if(on)deselect();else{resetGesture();}clearTimeout(tipTimer);tip.hidden=!on;if(on)tipTimer=setTimeout(()=>{tip.hidden=true},4000);else clear();}
   function draw(now){frame=0;ctx.clearRect(0,0,canvas.width/dpr,canvas.height/dpr);strokes=strokes.filter(s=>s.end===null||now-s.end<HOLD+FADE);for(const s of strokes){const opacity=s.end===null?1:Math.max(0,1-Math.max(0,now-s.end-HOLD)/FADE);const pts=s.points;if(!pts.length)continue;ctx.save();ctx.globalAlpha=opacity;ctx.lineCap='round';ctx.lineJoin='round';ctx.shadowColor='#ff2449';ctx.shadowBlur=9;ctx.strokeStyle='#ff294b';ctx.fillStyle='#ff294b';ctx.lineWidth=3.2;ctx.beginPath();if(pts.length===1){ctx.arc(pts[0].x,pts[0].y,2.2,0,Math.PI*2);ctx.fill();}else{ctx.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++){ctx.lineTo(pts[i].x,pts[i].y)}ctx.stroke();}ctx.restore();}if(strokes.length)frame=requestAnimationFrame(draw);}
   function schedule(){if(!frame)frame=requestAnimationFrame(draw);}
   function point(e){return{x:e.clientX,y:e.clientY};}
-  canvas.addEventListener('pointerdown',e=>{if(!enabled||pointer!==null||(e.pointerType==='mouse'&&e.button!==0))return;e.preventDefault();pointer=e.pointerId;current={points:[point(e)],end:null};strokes.push(current);canvas.setPointerCapture(e.pointerId);tip.hidden=true;schedule();});
-  canvas.addEventListener('pointermove',e=>{if(!current||e.pointerId!==pointer)return;e.preventDefault();const events=typeof e.getCoalescedEvents==='function'?e.getCoalescedEvents():[];for(const p of events.length?events:[e])current.points.push(point(p));schedule();});
-  function finish(e){if(!current||e.pointerId!==pointer)return;current.end=performance.now();current=null;pointer=null;schedule();}
+  function capture(id){try{canvas.setPointerCapture(id)}catch(e){}}
+  function begin(e){pointer=e.pointerId;current={points:[point(e)],end:null};strokes.push(current);tip.hidden=true;schedule();}
+  function centroid(){const arr=[...touches.values()];return {x:arr.reduce((v,p)=>v+p.x,0)/arr.length,y:arr.reduce((v,p)=>v+p.y,0)/arr.length};}
+  function underlying(p){return document.elementsFromPoint(p.x,p.y).find(el=>el!==canvas&&el!==button&&!button.contains(el)&&el!==tip)||document.body;}
+  function scrollAxis(node,delta,axis){if(!delta)return;const vertical=axis==='y',pos=vertical?'scrollTop':'scrollLeft',size=vertical?'scrollHeight':'scrollWidth',client=vertical?'clientHeight':'clientWidth',overflow=vertical?'overflowY':'overflowX';let left=delta;for(let el=node;el&&el!==document.body&&el!==document.documentElement;el=el.parentElement){if(!/auto|scroll|overlay/.test(getComputedStyle(el)[overflow])||el[size]<=el[client]+1)continue;const before=el[pos];el[pos]+=left;left-=el[pos]-before;if(Math.abs(left)<0.5)return;}window.scrollBy({left:vertical?0:left,top:vertical?left:0,behavior:'instant'});}
+  function cancelStroke(){if(current){strokes=strokes.filter(s=>s!==current);current=null;pointer=null;}schedule();}
+  canvas.addEventListener('pointerdown',e=>{if(!enabled||(e.pointerType==='mouse'&&e.button!==0))return;e.preventDefault();deselect();capture(e.pointerId);
+    if(e.pointerType==='touch'){touches.set(e.pointerId,point(e));if(touches.size>=2){cancelStroke();scrolling=true;scrollCenter=centroid();scrollTarget=underlying(scrollCenter);tip.hidden=true;return;}if(scrolling||pointer!==null)return;begin(e);return;}
+    if(!scrolling&&pointer===null)begin(e);
+  });
+  canvas.addEventListener('pointermove',e=>{if(!enabled)return;if(e.pointerType==='touch'&&touches.has(e.pointerId)){e.preventDefault();touches.set(e.pointerId,point(e));if(scrolling){if(touches.size>=2){const next=centroid();if(scrollCenter){scrollAxis(scrollTarget,scrollCenter.y-next.y,'y');scrollAxis(scrollTarget,scrollCenter.x-next.x,'x');}scrollCenter=next;}return;}}
+    if(!current||e.pointerId!==pointer)return;e.preventDefault();const events=typeof e.getCoalescedEvents==='function'?e.getCoalescedEvents():[];for(const p of events.length?events:[e])current.points.push(point(p));schedule();
+  });
+  function finish(e){if(touches.has(e.pointerId)){touches.delete(e.pointerId);if(scrolling){scrollCenter=touches.size>=2?centroid():null;if(!touches.size){scrolling=false;scrollTarget=null;}return;}}if(!current||e.pointerId!==pointer)return;current.end=performance.now();current=null;pointer=null;schedule();}
   for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,finish);
+  // Prevent iPad Safari's long-press selection, callout and native single-finger pan.
+  for(const name of ['touchstart','touchmove'])canvas.addEventListener(name,e=>{if(enabled&&e.cancelable)e.preventDefault();},{passive:false});
+  for(const name of ['selectstart','contextmenu','dragstart'])document.addEventListener(name,e=>{if(enabled){e.preventDefault();deselect();}},true);
+  document.addEventListener('selectionchange',()=>{if(enabled)deselect();});
   canvas.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
   button.addEventListener('click',()=>setEnabled(!enabled));
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&enabled){e.preventDefault();e.stopImmediatePropagation();setEnabled(false);}},true);
-  window.addEventListener('resize',resize);window.addEventListener('scroll',clear,{capture:true,passive:true});resize();
+  window.addEventListener('resize',()=>{resetGesture();resize();});window.addEventListener('scroll',clear,{capture:true,passive:true});resize();
 })();
 </script>
 </body></html>
